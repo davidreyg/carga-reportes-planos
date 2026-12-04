@@ -9,6 +9,8 @@ import pandas as pd
 from dotenv import load_dotenv
 from tqdm import tqdm
 
+from configuraciones import DatasetConfig, EMERGENCIAS
+
 # Ignorar advertencias menores de formato de openpyxl
 warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 
@@ -18,7 +20,6 @@ warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 PROJECT_DIR = Path(__file__).resolve().parent
 load_dotenv(PROJECT_DIR / ".env")
 
-EXCEL_PATH = os.getenv("EXCEL_PATH", "Emergencia 2026 - HH.xlsx")
 DB_CONFIG = {
     "driver": os.getenv("DB_DRIVER", "ODBC Driver 18 for SQL Server"),
     "server": os.getenv("DB_SERVER", ""),
@@ -28,7 +29,6 @@ DB_CONFIG = {
     "table": os.getenv("DB_TABLE", "dbo.emergencias"),
 }
 BATCH_SIZE = 1000  # Tamaño de lote óptimo para SQL Server 2016
-
 MONTHS = {
     "ENERO": 1,
     "FEBRERO": 2,
@@ -44,36 +44,6 @@ MONTHS = {
     "NOVIEMBRE": 11,
     "DICIEMBRE": 12,
 }
-
-# Columnas exactas según tu DDL
-INT_COLS = [
-    "cod_eess", "nro_hc", "documento", "cod_financia", "cod_sexo", "edad",
-    "cod_t_edad", "pac_resha", "pac_proce", "acomp_doc", "cod_mot_aten",
-    "ocurren", "cod_ups", "estancia", "cod_cond_egre", "destino", "cod_prio",
-    "cod_f_ing", "anio", "mes"
-]
-FLOAT_COLS = ["cod_medico"]
-DATE_COLS = ["f_aten", "f_egreso"]
-
-ALL_COLUMNS = [
-    "cod_eess", "eess", "e_ubigeo", "e_dpto", "e_prov", "e_dist", "e_cod_disa",
-    "e_disa", "e_cod_red", "e_red", "e_cod_mred", "e_mred", "tip_eess",
-    "cat_eess", "nro_hc", "nombre", "apellido", "direccion", "tip_doc",
-    "documento", "cod_etnia", "etnia", "cod_financia", "financia", "cod_sexo",
-    "sexo", "edad", "cod_t_edad", "t_edad", "pac_resha", "pac_rhdpto",
-    "pac_rhprov", "pac_rhdist", "pac_proce", "pac_dpto", "pac_prov",
-    "pac_dist", "acomp", "acomp_doc", "cod_mot_aten", "mot_aten", "ocurren",
-    "ocu_dpto", "ocu_prov", "ocu_dist", "cod_ups", "ups", "f_aten", "h_aten",
-    "f_egreso", "h_egreso", "estancia", "cod_cond_egre", "condicion_egre",
-    "observ", "obs_fing", "obs_hing", "obs_fegr", "obs_hegr", "obs_cama",
-    "obs_prof", "obs_prof_nombre", "destino", "des_estab", "des_serv",
-    "cod_prio", "prioridad", "cod_f_ing", "form_ing", "cod_medico", "medico",
-    "colegio_gprof", "coddiag1", "tipdiag1", "coddiag2", "tipdiag2",
-    "coddiag3", "tipdiag3", "coddiag4", "tipdiag4", "codcpt1", "codcpt2",
-    "codcpt3", "codcpt4", "obs_diag1", "obs_diag2", "diag1_des", "diag2_des",
-    "diag3_des", "diag4_des", "cpt1_des", "cpt2_des", "cpt3_des", "cpt4_des",
-    "obs_diag1_des", "obs_diag2_des", "anio", "mes"
-]
 
 
 def get_connection():
@@ -172,16 +142,18 @@ def clean_dataframe(
     sheet_name: str,
     year: int,
     month: int,
+    dataset: DatasetConfig = EMERGENCIAS,
 ) -> pd.DataFrame:
     """Normaliza encabezados, alinea columnas al DDL y limpia tipos de datos."""
     # Normalizar nombres de columna del Excel a minúsculas y sin espacios
+    df = df.copy()
     df.columns = [str(c).strip().lower() for c in df.columns]
 
     # Asegurar que existan todas las columnas de la tabla en el orden exacto
-    for col in ALL_COLUMNS:
+    for col in dataset.columns:
         if col not in df.columns:
             df[col] = None
-    df = df[ALL_COLUMNS].copy()
+    df = df[list(dataset.columns)].copy()
 
     # Eliminar filas completamente vacías
     df = df.dropna(how="all")
@@ -192,7 +164,7 @@ def clean_dataframe(
     df["mes"] = month
 
     # Limpieza de enteros (convierte errores/textos inválidos a None/NULL)
-    for col in INT_COLS:
+    for col in dataset.int_columns:
         values = pd.to_numeric(df[col], errors="coerce")
         df[col] = pd.Series(
             [int(value) if pd.notnull(value) else None for value in values],
@@ -201,7 +173,7 @@ def clean_dataframe(
         )
 
     # Limpieza de flotantes
-    for col in FLOAT_COLS:
+    for col in dataset.float_columns:
         values = pd.to_numeric(df[col], errors="coerce")
         df[col] = pd.Series(
             [float(value) if pd.notnull(value) else None for value in values],
@@ -210,7 +182,7 @@ def clean_dataframe(
         )
 
     # Limpieza de fechas (compatible con datetime2)
-    for col in DATE_COLS:
+    for col in dataset.date_columns:
         values = pd.to_datetime(df[col], errors="coerce", dayfirst=True)
         df[col] = pd.Series(
             [value.to_pydatetime() if pd.notnull(value) else None for value in values],
@@ -219,7 +191,10 @@ def clean_dataframe(
         )
 
     # Limpieza de textos (nvarchar): convertir NaN/NaT a None real para SQL
-    str_cols = [c for c in ALL_COLUMNS if c not in INT_COLS + FLOAT_COLS + DATE_COLS]
+    typed_columns = (
+        set(dataset.int_columns) | set(dataset.float_columns) | set(dataset.date_columns)
+    )
+    str_cols = [col for col in dataset.columns if col not in typed_columns]
     for col in str_cols:
         df[col] = pd.Series(
             [
@@ -237,8 +212,13 @@ def clean_dataframe(
     return df
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Carga hojas del Excel en SQL Server.")
+def main(
+    argv: list[str] | None = None,
+    dataset: DatasetConfig = EMERGENCIAS,
+) -> int:
+    parser = argparse.ArgumentParser(
+        description=f"Carga hojas de {dataset.name} desde Excel en SQL Server."
+    )
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument(
         "--test-connection",
@@ -271,7 +251,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         parser.error(str(error))
 
-    excel_path = Path(EXCEL_PATH)
+    excel_path_value = os.getenv(dataset.excel_env_var)
+    if not excel_path_value and dataset.legacy_excel_env_var:
+        excel_path_value = os.getenv(dataset.legacy_excel_env_var)
+    excel_path = Path(excel_path_value or dataset.default_excel_path)
     if not excel_path.is_absolute():
         excel_path = PROJECT_DIR / excel_path
 
@@ -305,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
             if raw_df.empty:
                 print(f"  - Hoja '{sheet}' vacía, omitida.")
                 continue
-            cleaned = clean_dataframe(raw_df, sheet, year, month_by_sheet[sheet])
+            cleaned = clean_dataframe(raw_df, sheet, year, month_by_sheet[sheet], dataset)
             frames.append(cleaned)
             print(f"  - Hoja '{sheet}' preparada: {len(cleaned)} filas.")
         except Exception as e:
@@ -320,12 +303,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nTotal de registros a insertar: {total_rows:,}\n")
 
     # 2. Preparar sentencia SQL parametrizada
-    cols_sql = ", ".join(f"[{c}]" for c in ALL_COLUMNS)
-    placeholders = ", ".join(["?"] * len(ALL_COLUMNS))
-    insert_sql = f"INSERT INTO {DB_CONFIG['table']} ({cols_sql}) VALUES ({placeholders})"
+    cols_sql = ", ".join(f"[{c}]" for c in dataset.columns)
+    placeholders = ", ".join(["?"] * len(dataset.columns))
+    table = os.getenv(dataset.table_env_var) or (
+        DB_CONFIG["table"] if dataset is EMERGENCIAS else dataset.default_table
+    )
+    insert_sql = f"INSERT INTO {table} ({cols_sql}) VALUES ({placeholders})"
 
     # Convertir registros a lista de tuplas (solo columnas del DDL)
-    records = list(full_df[ALL_COLUMNS].itertuples(index=False, name=None))
+    records = list(full_df[list(dataset.columns)].itertuples(index=False, name=None))
 
     insertados = 0
     fallidos = 0

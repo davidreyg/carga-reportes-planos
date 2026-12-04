@@ -17,6 +17,7 @@ from carga import (
     select_sheets,
     test_connection,
 )
+from configuraciones import HOSPITALIZACIONES
 
 
 class SheetMonthTests(unittest.TestCase):
@@ -76,6 +77,32 @@ class DataFrameMetadataTests(unittest.TestCase):
             self.assertIsNone(cleaned.loc[0, column], column)
         self.assertIsInstance(cleaned.loc[1, "nro_hc"], int)
         self.assertIsInstance(cleaned.loc[1, "cod_medico"], float)
+
+    def test_hospitalization_schema_uses_its_own_types_and_columns(self):
+        df = pd.DataFrame(
+            {
+                "pac_ubigeo": ["150101"],
+                "f_ingreso": ["01/02/2026"],
+                "f_parto": ["02/02/2026"],
+                "anio": [2025],
+                "mes": [12],
+            }
+        )
+
+        cleaned = clean_dataframe(
+            df,
+            "ENERO - 250",
+            2026,
+            1,
+            HOSPITALIZACIONES,
+        )
+
+        self.assertEqual(cleaned.loc[0, "pac_ubigeo"], 150101)
+        self.assertEqual(cleaned.loc[0, "anio"], 2026)
+        self.assertEqual(cleaned.loc[0, "mes"], 1)
+        self.assertEqual(cleaned.loc[0, "f_ingreso"].strftime("%Y-%m-%d"), "2026-02-01")
+        self.assertEqual(cleaned.loc[0, "f_parto"], "02/02/2026")
+        self.assertNotIn("direccion", cleaned.columns)
 
 
 class SheetSelectionTests(unittest.TestCase):

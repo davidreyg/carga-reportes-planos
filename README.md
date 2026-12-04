@@ -8,7 +8,7 @@ Se requiere Docker con Docker Compose. El controlador ODBC de SQL Server se inst
 cp .env.example .env
 ```
 
-Completa en `.env` los datos de conexión y, si corresponde, la ruta local del Excel. `EXCEL_PATH` debe señalar un archivo accesible desde el directorio del proyecto. Si SQL Server corre en el mismo equipo Linux que Docker, usa `host.docker.internal,1433` como `DB_SERVER`; si está en otra máquina, usa su dirección y puerto.
+Completa en `.env` los datos de conexión. Los archivos de Excel y los DDL se guardan en `input/`. `EXCEL_PATH` permite cambiar el archivo de emergencias y `EXCEL_PATH_HOSPITALIZACIONES` el de hospitalizaciones. Si SQL Server corre en el mismo equipo Linux que Docker, usa `host.docker.internal,1433` como `DB_SERVER`; si está en otra máquina, usa su dirección y puerto.
 
 ## Construir y ejecutar
 
@@ -17,10 +17,16 @@ docker compose build
 DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his
 ```
 
-El año se toma de `ANIO` en `.env`; también se puede sobrescribir:
+El servicio `carga-his` procesa emergencias y `carga-hospitalizaciones` procesa egresos/hospitalizaciones. El año se toma de `ANIO` en `.env`; también se puede sobrescribir:
 
 ```bash
 DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his --year 2027
+```
+
+Para procesar egresos/hospitalizaciones:
+
+```bash
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-hospitalizaciones --year 2026
 ```
 
 Si `ANIO` no está configurado y no se pasa `--year`, el programa lo solicita en consola. El mes se obtiene del nombre inicial de cada hoja (por ejemplo, `ENERO - 4285`), y sus valores prevalecen sobre las columnas `mes` y `anio` que ya existan en el Excel.
@@ -37,6 +43,12 @@ Para cargar solo algunas hojas, pasa sus nombres exactos entre comillas:
 
 ```bash
 DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his --sheets "ENERO - 4285" "MARZO-4389"
+```
+
+La selección de hojas también está disponible para hospitalizaciones:
+
+```bash
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-hospitalizaciones --sheets "ENERO - 250" "MARZO-292"
 ```
 
 Sin `--sheets` se procesan todas las hojas. Si se indica un nombre que no existe, el programa muestra las hojas disponibles y no inicia la carga.

@@ -21,6 +21,6 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY carga.py ./
+COPY carga.py configuraciones.py cargar_hospitalizaciones.py ./
 
 ENTRYPOINT ["python", "carga.py"]
