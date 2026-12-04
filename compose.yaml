@@ -1,0 +1,21 @@
+services:
+  carga-his:
+    build:
+      context: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      EXCEL_PATH: /data/archivo.xlsx
+      ERROR_FILE: /output/errores_carga.csv
+    user: "${DOCKER_UID:-1000}:${DOCKER_GID:-1000}"
+    volumes:
+      - type: bind
+        source: "${EXCEL_PATH:-./Emergencia 2026 - HH.xlsx}"
+        target: /data/archivo.xlsx
+        read_only: true
+      - type: bind
+        source: ./salida
+        target: /output
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

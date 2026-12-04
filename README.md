@@ -1,0 +1,34 @@
+# Carga HIS
+
+## Preparar la configuración
+
+Se requiere Docker con Docker Compose. El controlador ODBC de SQL Server se instala dentro de la imagen; no es necesario instalarlo en el equipo.
+
+```bash
+cp .env.example .env
+```
+
+Completa en `.env` los datos de conexión y, si corresponde, la ruta local del Excel. `EXCEL_PATH` debe señalar un archivo accesible desde el directorio del proyecto. Si SQL Server corre en el mismo equipo Linux que Docker, usa `host.docker.internal,1433` como `DB_SERVER`; si está en otra máquina, usa su dirección y puerto.
+
+## Construir y ejecutar
+
+```bash
+docker compose build
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his
+```
+
+El año se toma de `ANIO` en `.env`; también se puede sobrescribir:
+
+```bash
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his --year 2027
+```
+
+Si `ANIO` no está configurado y no se pasa `--year`, el programa lo solicita en consola. El mes se obtiene del nombre inicial de cada hoja (por ejemplo, `ENERO - 4285`), y sus valores prevalecen sobre las columnas `mes` y `anio` que ya existan en el Excel.
+
+Los archivos de error se conservan en `salida/errores_carga.csv` en el equipo. En Linux se pasan el UID y GID locales para que los archivos generados queden bajo tu usuario.
+
+Para ejecutar las pruebas unitarias sin el controlador ODBC:
+
+```bash
+uv run python -m unittest discover -s tests
+```
