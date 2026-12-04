@@ -1,8 +1,22 @@
+from contextlib import redirect_stdout
+from io import StringIO
+import os
+import sys
+import tempfile
+import types
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
 
-from carga import clean_dataframe, get_month_from_sheet, resolve_year
+from carga import (
+    clean_dataframe,
+    get_month_from_sheet,
+    main,
+    resolve_year,
+    select_sheets,
+    test_connection,
+)
 
 
 class SheetMonthTests(unittest.TestCase):
@@ -44,6 +58,122 @@ class DataFrameMetadataTests(unittest.TestCase):
 
         self.assertEqual(cleaned.loc[0, "anio"], 2026)
         self.assertEqual(cleaned.loc[0, "mes"], 1)
+
+    def test_missing_values_are_python_none_for_sql(self):
+        df = pd.DataFrame(
+            {
+                "eess": ["Centro", "Centro"],
+                "nro_hc": [None, 42],
+                "cod_medico": [None, 1.5],
+                "f_aten": [None, "12/09/2026"],
+                "obs_cama": [None, "CAMA"],
+            }
+        )
+
+        cleaned = clean_dataframe(df, "ENERO - 4285", 2026, 1)
+
+        for column in ("nro_hc", "cod_medico", "f_aten", "obs_cama"):
+            self.assertIsNone(cleaned.loc[0, column], column)
+        self.assertIsInstance(cleaned.loc[1, "nro_hc"], int)
+        self.assertIsInstance(cleaned.loc[1, "cod_medico"], float)
+
+
+class SheetSelectionTests(unittest.TestCase):
+    def test_selects_requested_sheets_and_preserves_order(self):
+        available = ["ENERO - 4285", "FEBRERO - 4006", "MARZO-4389"]
+
+        self.assertEqual(
+            select_sheets(available, ["MARZO-4389", "ENERO - 4285"]),
+            ["MARZO-4389", "ENERO - 4285"],
+        )
+
+    def test_defaults_to_all_sheets_and_rejects_unknown_names(self):
+        available = ["ENERO - 4285", "FEBRERO - 4006"]
+
+        self.assertEqual(select_sheets(available, None), available)
+        with self.assertRaisesRegex(ValueError, "Hojas disponibles"):
+            select_sheets(available, ["MARZO-4389"])
+
+
+class ConnectionCheckTests(unittest.TestCase):
+    @patch("carga.get_connection")
+    def test_executes_select_one_and_closes_resources(self, get_connection_mock):
+        connection = get_connection_mock.return_value
+        cursor = connection.cursor.return_value
+        cursor.fetchone.return_value = (1,)
+
+        test_connection()
+
+        cursor.execute.assert_called_once_with("SELECT 1")
+        cursor.close.assert_called_once()
+        connection.close.assert_called_once()
+
+    @patch("carga.get_connection")
+    def test_rejects_unexpected_query_result(self, get_connection_mock):
+        connection = get_connection_mock.return_value
+        connection.cursor.return_value.fetchone.return_value = (0,)
+
+        with self.assertRaisesRegex(RuntimeError, "resultado esperado"):
+            test_connection()
+        connection.close.assert_called_once()
+
+    @patch("carga.resolve_year")
+    @patch("carga.test_connection")
+    def test_cli_connection_check_does_not_require_year(
+        self,
+        test_connection_mock,
+        resolve_year_mock,
+    ):
+        self.assertEqual(main(["--test-connection"]), 0)
+        test_connection_mock.assert_called_once()
+        resolve_year_mock.assert_not_called()
+
+    @patch("carga.test_connection", side_effect=RuntimeError("sin conexión"))
+    def test_cli_returns_failure_when_connection_check_fails(self, _):
+        output = StringIO()
+        with redirect_stdout(output):
+            exit_code = main(["--test-connection"])
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("sin conexión", output.getvalue())
+
+
+class MainFailureLoggingTests(unittest.TestCase):
+    def test_prints_reason_for_each_failed_record(self):
+        class FakeOdbcError(Exception):
+            pass
+
+        pyodbc_module = types.ModuleType("pyodbc")
+        pyodbc_module.Error = FakeOdbcError
+        excel = types.SimpleNamespace(sheet_names=["ENERO - 4285"])
+        connection = unittest.mock.Mock()
+        cursor = connection.cursor.return_value
+        cursor.executemany.side_effect = FakeOdbcError("batch failed")
+        cursor.execute.side_effect = FakeOdbcError("invalid patient code")
+        output = StringIO()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            error_file = os.path.join(temp_dir, "errors.csv")
+            with (
+                patch.dict(sys.modules, {"pyodbc": pyodbc_module}),
+                patch("carga.pd.ExcelFile", return_value=excel),
+                patch("carga.pd.read_excel", return_value=pd.DataFrame({"nombre": ["Paciente"]})),
+                patch("carga.get_connection", return_value=connection),
+                patch.dict(os.environ, {"ERROR_FILE": error_file}),
+                redirect_stdout(output),
+            ):
+                exit_code = main(["--year", "2026"])
+
+            with open(error_file, encoding="utf-8-sig") as errors:
+                csv_output = errors.read()
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("invalid patient code", csv_output)
+        self.assertIn(
+            "Hoja 'ENERO - 4285', fila Excel 2: invalid patient code",
+            output.getvalue(),
+        )
+        self.assertIn("_fila_excel", csv_output)
 
 
 if __name__ == "__main__":

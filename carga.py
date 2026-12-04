@@ -20,7 +20,7 @@ load_dotenv(PROJECT_DIR / ".env")
 
 EXCEL_PATH = os.getenv("EXCEL_PATH", "Emergencia 2026 - HH.xlsx")
 DB_CONFIG = {
-    "driver": os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server"),
+    "driver": os.getenv("DB_DRIVER", "ODBC Driver 18 for SQL Server"),
     "server": os.getenv("DB_SERVER", ""),
     "database": os.getenv("DB_DATABASE", ""),
     "username": os.getenv("DB_USERNAME", ""),
@@ -99,6 +99,41 @@ def get_connection():
     return conn
 
 
+def test_connection() -> None:
+    """Comprueba la conexión y una consulta simple en SQL Server."""
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT 1")
+            result = cursor.fetchone()
+            if result is None or result[0] != 1:
+                raise RuntimeError("SQL Server no devolvió el resultado esperado para SELECT 1.")
+        finally:
+            cursor.close()
+    finally:
+        conn.close()
+
+
+def select_sheets(
+    available_sheets: list[str],
+    requested_sheets: list[str] | None,
+) -> list[str]:
+    """Valida las hojas solicitadas y devuelve todas si no se especifica selección."""
+    if requested_sheets is None:
+        return list(available_sheets)
+    if not requested_sheets:
+        raise ValueError("Debe seleccionar al menos una hoja.")
+
+    missing_sheets = [sheet for sheet in requested_sheets if sheet not in available_sheets]
+    if missing_sheets:
+        raise ValueError(
+            f"No se encontraron las hojas solicitadas: {missing_sheets}. "
+            f"Hojas disponibles: {available_sheets}"
+        )
+    return list(dict.fromkeys(requested_sheets))
+
+
 def get_month_from_sheet(sheet_name: str) -> int:
     """Obtiene el número de mes del prefijo en español del nombre de la hoja."""
     normalized_name = unicodedata.normalize("NFKD", sheet_name)
@@ -152,29 +187,49 @@ def clean_dataframe(
     df = df.dropna(how="all")
 
     # Los metadatos de la hoja prevalecen sobre cualquier valor del Excel
+    df["_fila_excel"] = df.index + 2
     df["anio"] = year
     df["mes"] = month
 
     # Limpieza de enteros (convierte errores/textos inválidos a None/NULL)
     for col in INT_COLS:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-        df[col] = df[col].apply(lambda x: int(x) if pd.notnull(x) else None)
+        values = pd.to_numeric(df[col], errors="coerce")
+        df[col] = pd.Series(
+            [int(value) if pd.notnull(value) else None for value in values],
+            index=df.index,
+            dtype=object,
+        )
 
     # Limpieza de flotantes
     for col in FLOAT_COLS:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-        df[col] = df[col].apply(lambda x: float(x) if pd.notnull(x) else None)
+        values = pd.to_numeric(df[col], errors="coerce")
+        df[col] = pd.Series(
+            [float(value) if pd.notnull(value) else None for value in values],
+            index=df.index,
+            dtype=object,
+        )
 
     # Limpieza de fechas (compatible con datetime2)
     for col in DATE_COLS:
-        df[col] = pd.to_datetime(df[col], errors="coerce", dayfirst=True)
-        df[col] = df[col].apply(lambda x: x.to_pydatetime() if pd.notnull(x) else None)
+        values = pd.to_datetime(df[col], errors="coerce", dayfirst=True)
+        df[col] = pd.Series(
+            [value.to_pydatetime() if pd.notnull(value) else None for value in values],
+            index=df.index,
+            dtype=object,
+        )
 
     # Limpieza de textos (nvarchar): convertir NaN/NaT a None real para SQL
     str_cols = [c for c in ALL_COLUMNS if c not in INT_COLS + FLOAT_COLS + DATE_COLS]
     for col in str_cols:
-        df[col] = df[col].apply(
-            lambda x: str(x).strip() if pd.notnull(x) and str(x).strip() != "" else None
+        df[col] = pd.Series(
+            [
+                str(value).strip()
+                if pd.notnull(value) and str(value).strip() != ""
+                else None
+                for value in df[col]
+            ],
+            index=df.index,
+            dtype=object,
         )
 
     # Metadata auxiliar para auditoría de errores (no se inserta en SQL)
@@ -182,14 +237,35 @@ def clean_dataframe(
     return df
 
 
-def main(argv: list[str] | None = None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Carga hojas del Excel en SQL Server.")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument(
+        "--test-connection",
+        action="store_true",
+        help="Prueba la conexión con SQL Server y termina sin cargar datos.",
+    )
+    operation.add_argument(
+        "--sheets",
+        nargs="+",
+        metavar="HOJA",
+        help="Nombres exactos de las hojas a cargar; se pueden indicar varias.",
+    )
     parser.add_argument(
         "--year",
         type=int,
         help="Año de carga (sobrescribe ANIO definido en .env).",
     )
     args = parser.parse_args(argv)
+    if args.test_connection:
+        try:
+            test_connection()
+        except Exception as error:
+            print(f"[ERROR DE CONEXIÓN] No se pudo comprobar SQL Server: {error}")
+            return 1
+        print("[OK] Conexión a SQL Server comprobada correctamente (SELECT 1).")
+        return 0
+
     try:
         year = resolve_year(args.year, os.getenv("ANIO"))
     except ValueError as error:
@@ -205,22 +281,25 @@ def main(argv: list[str] | None = None):
         excel = pd.ExcelFile(excel_path, engine="openpyxl")
     except Exception as e:
         print(f"[ERROR CRÍTICO] No se pudo leer el archivo Excel: {e}")
-        return
+        return 1
 
     print(f"Hojas detectadas ({len(excel.sheet_names)}): {excel.sheet_names}")
 
     try:
+        selected_sheets = select_sheets(excel.sheet_names, args.sheets)
         month_by_sheet = {
             sheet: get_month_from_sheet(sheet)
-            for sheet in excel.sheet_names
+            for sheet in selected_sheets
         }
     except ValueError as error:
         print(f"[ERROR CRÍTICO] {error}")
-        return
+        return 1
+
+    print(f"Hojas a procesar ({len(selected_sheets)}): {selected_sheets}")
 
     # 1. Leer y consolidar hojas en memoria
     frames = []
-    for sheet in excel.sheet_names:
+    for sheet in selected_sheets:
         try:
             raw_df = pd.read_excel(excel, sheet_name=sheet, dtype=object)
             if raw_df.empty:
@@ -234,7 +313,7 @@ def main(argv: list[str] | None = None):
 
     if not frames:
         print("No hay registros válidos para procesar.")
-        return
+        return 1
 
     full_df = pd.concat(frames, ignore_index=True)
     total_rows = len(full_df)
@@ -262,9 +341,10 @@ def main(argv: list[str] | None = None):
         cursor.fast_executemany = True
     except Exception as e:
         print(f"[ERROR DE CONEXIÓN] No se pudo conectar a SQL Server: {e}")
-        return
+        return 1
 
     # 3. Inserción por lotes con barra de progreso y aislamiento de errores
+    interrupted = False
     try:
         with tqdm(total=total_rows, desc="Insertando en SQL Server", unit="reg") as pbar:
             for start in range(0, total_rows, BATCH_SIZE):
@@ -297,6 +377,7 @@ def main(argv: list[str] | None = None):
 
     except KeyboardInterrupt:
         conn.rollback()
+        interrupted = True
         print("\n[INTERRUMPIDO] Carga detenida por el usuario.")
     finally:
         cursor.close()
@@ -312,11 +393,21 @@ def main(argv: list[str] | None = None):
     print("=" * 50)
 
     if registros_error:
+        print("\nDETALLE DE REGISTROS FALLIDOS")
+        for registro in registros_error:
+            motivo = " ".join(str(registro["_motivo_error"]).split())
+            print(
+                f"[ERROR] Hoja '{registro['_sheet_origen']}', "
+                f"fila Excel {registro['_fila_excel']}: {motivo}"
+            )
+
         error_file = Path(os.getenv("ERROR_FILE", "errores_carga.csv"))
         error_file.parent.mkdir(parents=True, exist_ok=True)
         pd.DataFrame(registros_error).to_csv(error_file, index=False, encoding="utf-8-sig")
         print(f"Se exportó el detalle de las filas fallidas en: {error_file}")
 
+    return 1 if interrupted or fallidos else 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

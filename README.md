@@ -25,7 +25,23 @@ DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his --year
 
 Si `ANIO` no está configurado y no se pasa `--year`, el programa lo solicita en consola. El mes se obtiene del nombre inicial de cada hoja (por ejemplo, `ENERO - 4285`), y sus valores prevalecen sobre las columnas `mes` y `anio` que ya existan en el Excel.
 
-Los archivos de error se conservan en `salida/errores_carga.csv` en el equipo. En Linux se pasan el UID y GID locales para que los archivos generados queden bajo tu usuario.
+Para comprobar la conexión sin insertar registros:
+
+```bash
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his --test-connection
+```
+
+La prueba ejecuta `SELECT 1`; informa el resultado y termina con un código de error si no logra conectarse.
+
+Para cargar solo algunas hojas, pasa sus nombres exactos entre comillas:
+
+```bash
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his --sheets "ENERO - 4285" "MARZO-4389"
+```
+
+Sin `--sheets` se procesan todas las hojas. Si se indica un nombre que no existe, el programa muestra las hojas disponibles y no inicia la carga.
+
+Cada fila fallida muestra en consola su hoja, número de fila en el Excel y motivo. El detalle también se conserva en `salida/errores_carga.csv`. En Linux se pasan el UID y GID locales para que los archivos generados queden bajo tu usuario.
 
 Para ejecutar las pruebas unitarias sin el controlador ODBC:
 
