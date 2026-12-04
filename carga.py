@@ -29,6 +29,8 @@ DB_CONFIG = {
     "table": os.getenv("DB_TABLE", "dbo.emergencias"),
 }
 BATCH_SIZE = 1000  # Tamaño de lote óptimo para SQL Server 2016
+SQL_INT_MIN = -(2**31)
+SQL_INT_MAX = 2**31 - 1
 MONTHS = {
     "ENERO": 1,
     "FEBRERO": 2,
@@ -63,7 +65,7 @@ def get_connection():
         f"UID={DB_CONFIG['username']};"
         f"PWD={DB_CONFIG['password']};"
         "TrustServerCertificate=yes;"
-        "MARS_Connection=yes;"
+        "MARS_Connection=no;"
     )
     conn = pyodbc.connect(conn_str, autocommit=False)
     return conn
@@ -311,63 +313,108 @@ def main(
     insert_sql = f"INSERT INTO {table} ({cols_sql}) VALUES ({placeholders})"
 
     # Convertir registros a lista de tuplas (solo columnas del DDL)
-    records = list(full_df[list(dataset.columns)].itertuples(index=False, name=None))
+    records = []
+    source_indices = []
+    registros_error = []
+    for source_index, row in full_df.iterrows():
+        out_of_range_column = next(
+            (
+                column
+                for column in dataset.int_columns
+                if row[column] is not None
+                and not SQL_INT_MIN <= row[column] <= SQL_INT_MAX
+            ),
+            None,
+        )
+        if out_of_range_column is not None:
+            row_error = row.to_dict()
+            row_error["_motivo_error"] = (
+                f"Columna '{out_of_range_column}' fuera del rango SQL Server int "
+                f"({SQL_INT_MIN} a {SQL_INT_MAX})."
+            )
+            registros_error.append(row_error)
+            continue
+
+        records.append(tuple(row[column] for column in dataset.columns))
+        source_indices.append(source_index)
 
     insertados = 0
-    fallidos = 0
-    registros_error = []
+    fallidos = len(registros_error)
 
-    try:
-        import pyodbc
+    if records:
+        try:
+            import pyodbc
 
-        conn = get_connection()
-        cursor = conn.cursor()
-        # OPTIMIZACIÓN CLAVE PARA SQL SERVER 2016:
-        # Envía el lote en una sola llamada TDS en lugar de 1 roundtrip por fila
-        cursor.fast_executemany = True
-    except Exception as e:
-        print(f"[ERROR DE CONEXIÓN] No se pudo conectar a SQL Server: {e}")
-        return 1
+            conn = get_connection()
+            cursor = conn.cursor()
+            # OPTIMIZACIÓN CLAVE PARA SQL SERVER 2016:
+            # Envía el lote en una sola llamada TDS en lugar de 1 roundtrip por fila
+            cursor.fast_executemany = True
+        except Exception as e:
+            print(f"[ERROR DE CONEXIÓN] No se pudo conectar a SQL Server: {e}")
+            return 1
 
-    # 3. Inserción por lotes con barra de progreso y aislamiento de errores
-    interrupted = False
-    try:
-        with tqdm(total=total_rows, desc="Insertando en SQL Server", unit="reg") as pbar:
-            for start in range(0, total_rows, BATCH_SIZE):
-                end = min(start + BATCH_SIZE, total_rows)
-                batch = records[start:end]
+        # 3. Inserción por lotes con barra de progreso y aislamiento de errores
+        interrupted = False
+        try:
+            with tqdm(total=total_rows, desc="Insertando en SQL Server", unit="reg") as pbar:
+                pbar.update(fallidos)
+                for start in range(0, len(records), BATCH_SIZE):
+                    end = min(start + BATCH_SIZE, len(records))
+                    batch = records[start:end]
 
-                try:
-                    # Intento rápido por lote completo
-                    cursor.executemany(insert_sql, batch)
-                    conn.commit()
-                    insertados += len(batch)
-                except pyodbc.Error:
-                    # Si el lote falla, revertir lote y aislar filas defectuosas
-                    conn.rollback()
-                    cursor.fast_executemany = False
-                    for idx_offset, row_tuple in enumerate(batch):
+                    try:
+                        # Intento rápido por lote completo
+                        cursor.executemany(insert_sql, batch)
+                        conn.commit()
+                        insertados += len(batch)
+                    except pyodbc.Error as batch_error:
+                        # Si el lote falla, revertirlo antes de aislar filas defectuosas.
                         try:
-                            cursor.execute(insert_sql, row_tuple)
-                            conn.commit()
-                            insertados += 1
-                        except Exception as row_err:
                             conn.rollback()
-                            fallidos += 1
-                            fila_orig = full_df.iloc[start + idx_offset].to_dict()
-                            fila_orig["_motivo_error"] = str(row_err)
-                            registros_error.append(fila_orig)
-                    cursor.fast_executemany = True
+                        except pyodbc.Error as rollback_error:
+                            print(
+                                "\n[ERROR CRÍTICO] Falló el lote y no se pudo revertir "
+                                f"la transacción. Error del lote: {batch_error}; "
+                                f"error de rollback: {rollback_error}"
+                            )
+                            return 1
 
-                pbar.update(len(batch))
+                        cursor.fast_executemany = False
+                        for idx_offset, row_tuple in enumerate(batch):
+                            try:
+                                cursor.execute(insert_sql, row_tuple)
+                                conn.commit()
+                                insertados += 1
+                            except Exception as row_err:
+                                try:
+                                    conn.rollback()
+                                except pyodbc.Error as rollback_error:
+                                    print(
+                                        "\n[ERROR CRÍTICO] Falló una fila y no se pudo "
+                                        f"revertir la transacción. Error de fila: "
+                                        f"{row_err}; error de rollback: {rollback_error}"
+                                    )
+                                    return 1
+                                fallidos += 1
+                                fila_orig = full_df.iloc[
+                                    source_indices[start + idx_offset]
+                                ].to_dict()
+                                fila_orig["_motivo_error"] = str(row_err)
+                                registros_error.append(fila_orig)
+                        cursor.fast_executemany = True
 
-    except KeyboardInterrupt:
-        conn.rollback()
-        interrupted = True
-        print("\n[INTERRUMPIDO] Carga detenida por el usuario.")
-    finally:
-        cursor.close()
-        conn.close()
+                    pbar.update(len(batch))
+
+        except KeyboardInterrupt:
+            conn.rollback()
+            interrupted = True
+            print("\n[INTERRUMPIDO] Carga detenida por el usuario.")
+        finally:
+            cursor.close()
+            conn.close()
+    else:
+        interrupted = False
 
     # 4. Reporte final y exportación de errores si existen
     print("\n" + "=" * 50)

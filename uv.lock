@@ -14,7 +14,7 @@ resolution-markers = [
 ]
 
 [[package]]
-name = "carga-his"
+name = "carga-emergencias"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

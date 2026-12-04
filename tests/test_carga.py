@@ -166,6 +166,84 @@ class ConnectionCheckTests(unittest.TestCase):
 
 
 class MainFailureLoggingTests(unittest.TestCase):
+    def test_excludes_sql_int_overflow_rows_and_reports_them(self):
+        pyodbc_module = types.ModuleType("pyodbc")
+        pyodbc_module.Error = Exception
+        excel = types.SimpleNamespace(sheet_names=["ENERO - 4285"])
+        connection = unittest.mock.Mock()
+        cursor = connection.cursor.return_value
+        output = StringIO()
+        frame = pd.DataFrame(
+            {
+                "cod_eess": [
+                    2_147_483_648,
+                    2_147_483_647,
+                    -2_147_483_648,
+                    -2_147_483_649,
+                ],
+                "nombre": [
+                    "Sobre máximo",
+                    "Máximo válido",
+                    "Mínimo válido",
+                    "Bajo mínimo",
+                ],
+            }
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            error_file = os.path.join(temp_dir, "errors.csv")
+            with (
+                patch.dict(sys.modules, {"pyodbc": pyodbc_module}),
+                patch("carga.pd.ExcelFile", return_value=excel),
+                patch("carga.pd.read_excel", return_value=frame),
+                patch("carga.get_connection", return_value=connection),
+                patch.dict(os.environ, {"ERROR_FILE": error_file}),
+                redirect_stdout(output),
+            ):
+                exit_code = main(["--year", "2026"])
+
+            with open(error_file, encoding="utf-8-sig") as errors:
+                csv_output = errors.read()
+
+        self.assertEqual(exit_code, 1)
+        cursor.executemany.assert_called_once()
+        inserted_batch = cursor.executemany.call_args.args[1]
+        self.assertEqual([row[0] for row in inserted_batch], [2_147_483_647, -2_147_483_648])
+        self.assertIn("cod_eess", csv_output)
+        self.assertIn("fuera del rango", csv_output)
+        self.assertIn("Fallidos         : 2", output.getvalue())
+
+    def test_reports_batch_error_if_rollback_also_fails(self):
+        class FakeOdbcError(Exception):
+            pass
+
+        pyodbc_module = types.ModuleType("pyodbc")
+        pyodbc_module.Error = FakeOdbcError
+        excel = types.SimpleNamespace(sheet_names=["ENERO - 4285"])
+        connection = unittest.mock.Mock()
+        connection.cursor.return_value.executemany.side_effect = FakeOdbcError(
+            "numeric out of range"
+        )
+        connection.rollback.side_effect = FakeOdbcError(
+            "transaction could not resume"
+        )
+        output = StringIO()
+
+        with (
+            patch.dict(sys.modules, {"pyodbc": pyodbc_module}),
+            patch("carga.pd.ExcelFile", return_value=excel),
+            patch("carga.pd.read_excel", return_value=pd.DataFrame({"nombre": ["Paciente"]})),
+            patch("carga.get_connection", return_value=connection),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["--year", "2026"])
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("numeric out of range", output.getvalue())
+        self.assertIn("transaction could not resume", output.getvalue())
+        connection.cursor.return_value.close.assert_called_once()
+        connection.close.assert_called_once()
+
     def test_prints_reason_for_each_failed_record(self):
         class FakeOdbcError(Exception):
             pass

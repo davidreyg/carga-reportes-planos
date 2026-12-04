@@ -1,4 +1,6 @@
-x-carga-his: &carga-his-common
+name: carga-emergencias
+
+x-carga-emergencias: &carga-emergencias-common
     build:
       context: .
     env_file:
@@ -19,8 +21,8 @@ x-carga-his: &carga-his-common
       - "host.docker.internal:host-gateway"
 
 services:
-  carga-his:
-    <<: *carga-his-common
+  carga-emergencias:
+    <<: *carga-emergencias-common
   carga-hospitalizaciones:
-    <<: *carga-his-common
+    <<: *carga-emergencias-common
     entrypoint: ["python", "cargar_hospitalizaciones.py"]

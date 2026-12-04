@@ -1,4 +1,4 @@
-# Carga HIS
+# Carga Emergencias
 
 ## Preparar la configuración
 
@@ -14,13 +14,13 @@ Completa en `.env` los datos de conexión. Los archivos de Excel y los DDL se gu
 
 ```bash
 docker compose build
-DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-emergencias
 ```
 
-El servicio `carga-his` procesa emergencias y `carga-hospitalizaciones` procesa egresos/hospitalizaciones. El año se toma de `ANIO` en `.env`; también se puede sobrescribir:
+El servicio `carga-emergencias` procesa emergencias y `carga-hospitalizaciones` procesa egresos/hospitalizaciones. El año se toma de `ANIO` en `.env`; también se puede sobrescribir:
 
 ```bash
-DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his --year 2027
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-emergencias --year 2027
 ```
 
 Para procesar egresos/hospitalizaciones:
@@ -34,7 +34,7 @@ Si `ANIO` no está configurado y no se pasa `--year`, el programa lo solicita en
 Para comprobar la conexión sin insertar registros:
 
 ```bash
-DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his --test-connection
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-emergencias --test-connection
 ```
 
 La prueba ejecuta `SELECT 1`; informa el resultado y termina con un código de error si no logra conectarse.
@@ -42,7 +42,7 @@ La prueba ejecuta `SELECT 1`; informa el resultado y termina con un código de e
 Para cargar solo algunas hojas, pasa sus nombres exactos entre comillas:
 
 ```bash
-DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-his --sheets "ENERO - 4285" "MARZO-4389"
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-emergencias --sheets "ENERO - 4285" "MARZO-4389"
 ```
 
 La selección de hojas también está disponible para hospitalizaciones:
@@ -54,6 +54,8 @@ DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-hospitaliz
 Sin `--sheets` se procesan todas las hojas. Si se indica un nombre que no existe, el programa muestra las hojas disponibles y no inicia la carga.
 
 Cada fila fallida muestra en consola su hoja, número de fila en el Excel y motivo. El detalle también se conserva en `salida/errores_carga.csv`. En Linux se pasan el UID y GID locales para que los archivos generados queden bajo tu usuario.
+
+Los valores fuera del rango de una columna SQL Server `int` se omiten de la inserción y se registran como filas fallidas.
 
 Para ejecutar las pruebas unitarias sin el controlador ODBC:
 
