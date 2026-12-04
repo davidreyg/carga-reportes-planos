@@ -17,7 +17,7 @@ from carga import (
     select_sheets,
     test_connection,
 )
-from configuraciones import HOSPITALIZACIONES
+from configuraciones import EMERGENCIAS, HOSPITALIZACIONES
 
 
 class SheetMonthTests(unittest.TestCase):
@@ -75,8 +75,69 @@ class DataFrameMetadataTests(unittest.TestCase):
 
         for column in ("nro_hc", "cod_medico", "f_aten", "obs_cama"):
             self.assertIsNone(cleaned.loc[0, column], column)
-        self.assertIsInstance(cleaned.loc[1, "nro_hc"], int)
-        self.assertIsInstance(cleaned.loc[1, "cod_medico"], float)
+        self.assertEqual(cleaned.loc[1, "nro_hc"], "42")
+        self.assertEqual(cleaned.loc[1, "cod_medico"], "1.5")
+
+    def test_emergency_text_codes_preserve_leading_zeroes(self):
+        text_columns = {
+            "cod_eess": 123.0,
+            "nro_hc": "00042",
+            "documento": "00123456789",
+            "acomp_doc": "000987",
+            "cod_financia": 1.0,
+            "cod_sexo": "01",
+            "cod_t_edad": "02",
+            "pac_resha": 12345678901,
+            "pac_proce": "0015",
+            "cod_mot_aten": 2.0,
+            "ocurren": "01",
+            "cod_ups": 456.0,
+            "cod_cond_egre": "03",
+            "destino": 1.0,
+            "cod_prio": "02",
+            "cod_f_ing": 1.0,
+            "cod_medico": 12345.0,
+        }
+        df = pd.DataFrame(
+            {
+                **{column: [value] for column, value in text_columns.items()},
+                "edad": [35],
+                "estancia": [2],
+            }
+        )
+
+        cleaned = clean_dataframe(df, "ENERO - 4285", 2026, 1)
+
+        expected = {
+            "cod_eess": "123",
+            "nro_hc": "00042",
+            "documento": "00123456789",
+            "acomp_doc": "000987",
+            "cod_financia": "1",
+            "cod_sexo": "01",
+            "cod_t_edad": "02",
+            "pac_resha": "12345678901",
+            "pac_proce": "0015",
+            "cod_mot_aten": "2",
+            "ocurren": "01",
+            "cod_ups": "456",
+            "cod_cond_egre": "03",
+            "destino": "1",
+            "cod_prio": "02",
+            "cod_f_ing": "1",
+            "cod_medico": "12345",
+        }
+        for column, value in expected.items():
+            with self.subTest(column=column):
+                self.assertEqual(cleaned.loc[0, column], value)
+                self.assertIsInstance(cleaned.loc[0, column], str)
+                self.assertNotIn(column, EMERGENCIAS.int_columns)
+                self.assertNotIn(column, EMERGENCIAS.float_columns)
+
+        self.assertIsInstance(cleaned.loc[0, "edad"], int)
+        self.assertIsInstance(cleaned.loc[0, "estancia"], int)
+        self.assertIn("edad", EMERGENCIAS.int_columns)
+        self.assertIn("estancia", EMERGENCIAS.int_columns)
 
     def test_hospitalization_schema_uses_its_own_types_and_columns(self):
         df = pd.DataFrame(
@@ -175,7 +236,7 @@ class MainFailureLoggingTests(unittest.TestCase):
         output = StringIO()
         frame = pd.DataFrame(
             {
-                "cod_eess": [
+                "edad": [
                     2_147_483_648,
                     2_147_483_647,
                     -2_147_483_648,
@@ -208,8 +269,12 @@ class MainFailureLoggingTests(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         cursor.executemany.assert_called_once()
         inserted_batch = cursor.executemany.call_args.args[1]
-        self.assertEqual([row[0] for row in inserted_batch], [2_147_483_647, -2_147_483_648])
-        self.assertIn("cod_eess", csv_output)
+        age_index = EMERGENCIAS.columns.index("edad")
+        self.assertEqual(
+            [row[age_index] for row in inserted_batch],
+            [2_147_483_647, -2_147_483_648],
+        )
+        self.assertIn("edad", csv_output)
         self.assertIn("fuera del rango", csv_output)
         self.assertIn("Fallidos         : 2", output.getvalue())
 

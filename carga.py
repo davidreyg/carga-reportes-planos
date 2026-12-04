@@ -3,6 +3,8 @@ import os
 import re
 import unicodedata
 import warnings
+from math import isfinite
+from numbers import Integral, Real
 from pathlib import Path
 
 import pandas as pd
@@ -46,6 +48,18 @@ MONTHS = {
     "NOVIEMBRE": 11,
     "DICIEMBRE": 12,
 }
+
+
+def _normalize_text_value(value: object) -> str | None:
+    """Convierte valores de Excel a texto sin añadir .0 a códigos enteros."""
+    if not pd.notnull(value):
+        return None
+    if isinstance(value, Integral):
+        return str(value)
+    if isinstance(value, Real) and isfinite(value) and float(value).is_integer():
+        return str(int(value))
+    text = str(value).strip()
+    return text or None
 
 
 def get_connection():
@@ -199,12 +213,7 @@ def clean_dataframe(
     str_cols = [col for col in dataset.columns if col not in typed_columns]
     for col in str_cols:
         df[col] = pd.Series(
-            [
-                str(value).strip()
-                if pd.notnull(value) and str(value).strip() != ""
-                else None
-                for value in df[col]
-            ],
+            [_normalize_text_value(value) for value in df[col]],
             index=df.index,
             dtype=object,
         )
