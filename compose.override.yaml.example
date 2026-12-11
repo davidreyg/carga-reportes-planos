@@ -1,0 +1,15 @@
+x-vpn: &vpn
+  networks:
+    - vpn_net
+
+services:
+  carga-emergencias:
+    <<: *vpn
+  carga-hospitalizaciones:
+    <<: *vpn
+  carga-teleinterconsultas:
+    <<: *vpn
+
+networks:
+  vpn_net:
+    external: true
