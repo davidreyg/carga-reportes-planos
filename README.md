@@ -39,10 +39,18 @@ Para procesar egresos/hospitalizaciones:
 DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-hospitalizaciones --year 2026
 ```
 
-Para procesar teleinterconsultas (trunca y recarga `dbo.teleinterconsultas` y `dbo.teleinterconsultas_diagnosticos`):
+Para procesar teleinterconsultas (trunca y recarga `dbo.teleinterconsultas` y `dbo.teleinterconsultas_diagnosticos`). Si existen archivos que coincidan con `input/Teleatiendo_*.json` (o la ruta, patrón glob, carpeta o lista separada por comas definida en `JSON_PATH_TELEINTERCONSULTAS`), enriquece automáticamente `sexo`, `fecha_nacimiento` exacta, `cod_renipress_consultante` e `ipress_consultante`:
 
 ```bash
 DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-teleinterconsultas
+```
+
+También puedes indicar uno o varios archivos JSON, un patrón glob o desactivar el enriquecimiento:
+
+```bash
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-teleinterconsultas --json "input/Teleatiendo_*.json"
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-teleinterconsultas --json input/Teleatiendo_1.json input/Teleatiendo_2.json
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-teleinterconsultas --no-json
 ```
 
 Si `ANIO` no está configurado y no se pasa `--year`, el programa lo solicita en consola. El mes se obtiene del nombre inicial de cada hoja (por ejemplo, `ENERO - 4285`), y sus valores prevalecen sobre las columnas `mes` y `anio` que ya existan en el Excel.

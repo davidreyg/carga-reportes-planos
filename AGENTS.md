@@ -7,7 +7,8 @@ Proyecto en Python (3.11+, empaquetado con `uv` y Docker) para cargar reportes p
 - `carga.py`: Motor genérico de carga para datasets mensuales por hoja (`emergencias` y `hospitalizaciones`). Incluye conexión (`get_connection`), verificación (`--test-connection`), normalización de textos sin perder ceros a la izquierda (`_normalize_text_value`), limpieza de tipos, inserción por lotes con `fast_executemany` (`BATCH_SIZE = 1000`), aislamiento de filas fallidas y exportación de errores a CSV (`salida/errores_carga.csv`).
 - `configuraciones.py`: Definiciones `DatasetConfig` (`EMERGENCIAS`, `HOSPITALIZACIONES`) con columnas exactas del DDL, tipos (`int_columns`, `float_columns`, `date_columns`) y variables de entorno.
 - `cargar_hospitalizaciones.py`: Entrypoint ligero que invoca `carga.main(dataset=HOSPITALIZACIONES)`.
-- `cargar_teleinterconsultas.py`: Cargador dedicado para reportes planos de teleinterconsultas (con filas de metadatos superiores, parseo de `PACIENTE (EDAD)` a años/meses/días + `fecha_nacimiento`, separación de `DIAGNÓSTICO` multilínea a tabla hija y recarga completa transaccional con `TRUNCATE TABLE`). Deja abierto el protocolo `PatientEnricher` para futura integración con API RENIEC + caché `teleinterconsultas_pacientes`.
+- `cargar_teleinterconsultas.py`: Cargador dedicado para reportes planos de teleinterconsultas (con filas de metadatos superiores, parseo de `PACIENTE (EDAD)` a años/meses/días + `fecha_nacimiento`, separación de `DIAGNÓSTICO` multilínea a tabla hija y recarga completa transaccional con `TRUNCATE TABLE`). Utiliza el protocolo `PatientEnricher` (actualmente implementado por `JsonTeleinterconsultasEnricher` y abierto para futura integración con API RENIEC + caché `teleinterconsultas_pacientes`).
+- `enriquecedor_teleinterconsultas.py`: Enriquecedor de atenciones de teleinterconsultas a partir de uno o varios archivos JSON de Teleatiendo (soporta archivo individual, carpeta, patrón glob como `input/Teleatiendo_*.json` o lista separada por comas) para poblar `sexo`, `fecha_nacimiento` exacta, `cod_renipress_consultante` e `ipress_consultante`.
 - `input/`: Archivos Excel de entrada y DDLs de SQL Server (`emergencias_ddl.sql`, `hospitalizaciones_ddl.sql`, `teleinterconsultas_ddl.sql`). Se monta como solo lectura en Docker.
 - `salida/`: Directorio de salida para `errores_carga.csv`.
 - `tests/`: Pruebas unitarias (`unittest`) sin requerir controlador ODBC (`test_carga.py`, `test_teleinterconsultas.py`).
@@ -16,7 +17,7 @@ Proyecto en Python (3.11+, empaquetado con `uv` y Docker) para cargar reportes p
 
 Ver `.env.example`. Principales variables:
 - Conexión: `DB_DRIVER`, `DB_SERVER`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`.
-- Rutas Excel: `EXCEL_PATH`, `EXCEL_PATH_HOSPITALIZACIONES`, `EXCEL_PATH_TELEINTERCONSULTAS`.
+- Rutas de entrada: `EXCEL_PATH`, `EXCEL_PATH_HOSPITALIZACIONES`, `EXCEL_PATH_TELEINTERCONSULTAS`, `JSON_PATH_TELEINTERCONSULTAS`.
 - Tablas destino: `DB_TABLE`, `DB_TABLE_HOSPITALIZACIONES`, `DB_TABLE_TELEINTERCONSULTAS`, `DB_TABLE_TELEINTERCONSULTAS_DIAGNOSTICOS`.
 - Otros: `ANIO`, `DOCKER_UID`, `DOCKER_GID`, `ERROR_FILE`.
 
