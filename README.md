@@ -10,6 +10,16 @@ cp .env.example .env
 
 Completa en `.env` los datos de conexión. Los archivos de Excel y los DDL se guardan en `input/`. `EXCEL_PATH` permite cambiar el archivo de emergencias y `EXCEL_PATH_HOSPITALIZACIONES` el de hospitalizaciones. Si SQL Server corre en el mismo equipo Linux que Docker, usa `host.docker.internal,1433` como `DB_SERVER`; si está en otra máquina, usa su dirección y puerto.
 
+### Red externa / VPN (opcional)
+
+Si ejecutas los contenedores en un entorno donde necesitas conectarte a través de una red Docker externa (por ejemplo, `vpn_net` para acceder a SQL Server mediante VPN desde casa), crea un archivo local `compose.override.yaml` a partir de la plantilla:
+
+```bash
+cp compose.override.yaml.example compose.override.yaml
+```
+
+Docker Compose detecta y fusiona `compose.override.yaml` automáticamente sobre `compose.yaml` sin cambiar ningún comando. Este archivo está listado en `.gitignore` para no afectar entornos que no usan esa red (como la oficina).
+
 ## Construir y ejecutar
 
 ```bash
@@ -27,6 +37,12 @@ Para procesar egresos/hospitalizaciones:
 
 ```bash
 DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-hospitalizaciones --year 2026
+```
+
+Para procesar teleinterconsultas (trunca y recarga `dbo.teleinterconsultas` y `dbo.teleinterconsultas_diagnosticos`):
+
+```bash
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose run --rm carga-teleinterconsultas
 ```
 
 Si `ANIO` no está configurado y no se pasa `--year`, el programa lo solicita en consola. El mes se obtiene del nombre inicial de cada hoja (por ejemplo, `ENERO - 4285`), y sus valores prevalecen sobre las columnas `mes` y `anio` que ya existan en el Excel.
