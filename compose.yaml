@@ -1,24 +1,24 @@
 name: carga-emergencias
 
 x-carga-emergencias: &carga-emergencias-common
-    build:
-      context: .
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      ERROR_FILE: /output/errores_carga.csv
-    user: "${DOCKER_UID:-1000}:${DOCKER_GID:-1000}"
-    volumes:
-      - type: bind
-        source: ./input
-        target: /app/input
-        read_only: true
-      - type: bind
-        source: ./salida
-        target: /output
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+  build:
+    context: .
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    ERROR_FILE: /output/errores_carga.csv
+  user: "${DOCKER_UID:-1000}:${DOCKER_GID:-1000}"
+  volumes:
+    - type: bind
+      source: ./input
+      target: /app/input
+      read_only: true
+    - type: bind
+      source: ./salida
+      target: /output
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
 
 services:
   carga-emergencias:
@@ -26,3 +26,6 @@ services:
   carga-hospitalizaciones:
     <<: *carga-emergencias-common
     entrypoint: ["python", "cargar_hospitalizaciones.py"]
+  carga-teleinterconsultas:
+    <<: *carga-emergencias-common
+    entrypoint: ["python", "cargar_teleinterconsultas.py"]
