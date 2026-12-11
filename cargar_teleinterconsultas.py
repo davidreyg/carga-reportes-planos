@@ -18,10 +18,15 @@ from carga import (
     get_connection,
     test_connection,
 )
+from enriquecedor_teleinterconsultas import (
+    JsonTeleinterconsultasEnricher,
+    resolve_json_files,
+)
 
 warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 
 DEFAULT_EXCEL_PATH = "input/teleinterconsultas.xlsx"
+DEFAULT_JSON_PATH = "input/Teleatiendo_*.json"
 DEFAULT_TABLE = "dbo.teleinterconsultas"
 DEFAULT_DIAG_TABLE = "dbo.teleinterconsultas_diagnosticos"
 
@@ -48,6 +53,8 @@ ATENCION_COLUMNS = (
     "tipo_servicio",
     "tipo_atencion",
     "ipress_consultora",
+    "cod_renipress_consultante",
+    "ipress_consultante",
     "numero_fua",
     "usa_equipo_biomedico",
     "detalle_equipo",
@@ -338,6 +345,8 @@ def build_teleinterconsultas_frames(
                 "tipo_servicio": _normalize_text_value(row.get("tipo_servicio")),
                 "tipo_atencion": _normalize_text_value(row.get("tipo_atencion")),
                 "ipress_consultora": _normalize_text_value(row.get("ipress_consultora")),
+                "cod_renipress_consultante": None,
+                "ipress_consultante": None,
                 "numero_fua": _normalize_text_value(row.get("numero_fua")),
                 "usa_equipo_biomedico": parse_boolean_si_no(row.get("usa_equipo_biomedico")),
                 "detalle_equipo": _normalize_text_value(row.get("detalle_equipo")),
@@ -396,6 +405,19 @@ def main(
         help="Ruta al archivo Excel (sobrescribe EXCEL_PATH_TELEINTERCONSULTAS en .env).",
     )
     parser.add_argument(
+        "--json",
+        nargs="+",
+        help=(
+            "Una o más rutas, carpetas o patrones glob de archivos JSON para enriquecer datos "
+            "(sobrescribe JSON_PATH_TELEINTERCONSULTAS en .env)."
+        ),
+    )
+    parser.add_argument(
+        "--no-json",
+        action="store_true",
+        help="Omite el enriquecimiento desde JSON aunque exista el archivo configurado.",
+    )
+    parser.add_argument(
         "--sheet",
         help="Nombre exacto de la hoja a leer (por defecto usa la primera hoja).",
     )
@@ -438,6 +460,42 @@ def main(
             f"Hojas disponibles: {excel.sheet_names}"
         )
         return 1
+
+    if patient_enricher is None and not args.no_json:
+        env_json_path = os.getenv("JSON_PATH_TELEINTERCONSULTAS")
+        explicit_json = bool(args.json or env_json_path)
+        json_source: str | list[str] = (
+            args.json
+            if args.json
+            else (env_json_path or DEFAULT_JSON_PATH)
+        )
+
+        try:
+            json_files = resolve_json_files(json_source, base_dir=PROJECT_DIR)
+        except FileNotFoundError as error:
+            if explicit_json:
+                print(f"[ERROR CRÍTICO] {error}")
+                return 1
+            print(
+                f"[AVISO] No se encontraron archivos JSON de enriquecimiento ({json_source}); "
+                "se continuará solo con los datos del Excel."
+            )
+            json_files = []
+        except ValueError as error:
+            print(f"[ERROR CRÍTICO] {error}")
+            return 1
+
+        if json_files:
+            file_names = ", ".join(path.name for path in json_files)
+            print(
+                f"Cargando JSON de enriquecimiento ({len(json_files)} archivo(s)): "
+                f"{file_names}..."
+            )
+            try:
+                patient_enricher = JsonTeleinterconsultasEnricher(json_files)
+            except Exception as error:
+                print(f"[ERROR CRÍTICO] No se pudo leer el JSON ({file_names}): {error}")
+                return 1
 
     try:
         raw_sheet = pd.read_excel(excel, sheet_name=sheet_name, header=None, dtype=object)
@@ -520,6 +578,25 @@ def main(
     print("=" * 50)
     print(f"Atenciones insertadas    : {len(atenciones_records):,}")
     print(f"Diagnósticos insertados  : {len(diagnosticos_records):,}")
+    stats = getattr(patient_enricher, "last_stats", None)
+    if stats is not None:
+        if stats.source_files:
+            print(
+                f"Archivos JSON leídos     : {len(stats.source_files):,} "
+                f"({', '.join(stats.source_files)})"
+            )
+        print(f"Registros JSON leídos    : {stats.json_records:,} ({stats.indexed_documents:,} docs únicos)")
+        print(f"Atenciones enriquecidas  : {stats.matched_rows:,} / {stats.total_rows:,}")
+        print(f"  - sexo actualizado     : {stats.sexo_updated:,}")
+        print(f"  - fecha_nac. exacta    : {stats.fecha_nacimiento_updated:,}")
+        print(f"  - IPRESS consultante   : {stats.renipress_updated:,}")
+        if stats.unmatched_rows:
+            print(f"Atenciones sin match JSON: {stats.unmatched_rows:,}")
+        if stats.unknown_sexo_values:
+            print(
+                "[AVISO] Códigos de paciente_sexo desconocidos ignorados: "
+                + ", ".join(stats.unknown_sexo_values)
+            )
     print("=" * 50)
     return 0
 

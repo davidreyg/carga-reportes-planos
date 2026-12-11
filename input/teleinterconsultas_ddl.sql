@@ -29,6 +29,8 @@ CREATE TABLE DB_DASHBOARD_DEV.dbo.teleinterconsultas (
 	tipo_servicio			NVARCHAR (100)	COLLATE Modern_Spanish_CI_AS NULL,
 	tipo_atencion			NVARCHAR (100)	COLLATE Modern_Spanish_CI_AS NULL,
 	ipress_consultora		NVARCHAR (200)	COLLATE Modern_Spanish_CI_AS NULL,
+	cod_renipress_consultante	NVARCHAR (20)	COLLATE Modern_Spanish_CI_AS NULL,
+	ipress_consultante		NVARCHAR (200)	COLLATE Modern_Spanish_CI_AS NULL,
 	numero_fua				NVARCHAR (50)	COLLATE Modern_Spanish_CI_AS NULL,
 	usa_equipo_biomedico	BIT				NULL,
 	detalle_equipo			NVARCHAR (250)	COLLATE Modern_Spanish_CI_AS NULL,
